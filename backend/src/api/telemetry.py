@@ -1,36 +1,16 @@
 import os
 import logging
-from azure.monitor.opentelemetry import configure_azure_monitor
 
-# logging setup
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-)
-logger = logging.getLogger("compliance-agent-telemetry")
+logger = logging.getLogger("warden.telemetry")
 
-def setup_telemetry():
+
+def setup_telemetry() -> None:
+    """LangSmith tracing is automatic when its env vars are set; this only logs status.
+
+    Enable by exporting LANGCHAIN_TRACING_V2=true and LANGSMITH_API_KEY.
     """
-    Initializes Azure Monitor Opentelemtry
-    Tracks: HTTP requests, database queries, errors, performance metrics
-    Sends this data to azure monitor
-
-    It automatically captures every API request
-    """
-
-    connection_string = os.getenv("APPLICATIONINSIGHTS_CONNECTION_STRING")
-
-    if not connection_string:
-        logger.warning("No instrumentation key found. telemtry is DISABLED")
-        return
-    
-    try:
-        configure_azure_monitor(
-            connection_string=connection_string,
-            logger_name="compliance-agent-tracer"
-        )
-        logger.info("Azure Monitor Tracking Enabled and Connected")
-    except Exception as e:
-        logger.error(f"Failed to Initialize Azure Monitor: {e}")
-
-    
+    enabled = os.getenv("LANGCHAIN_TRACING_V2", "").lower() == "true" and bool(os.getenv("LANGSMITH_API_KEY"))
+    if enabled:
+        logger.info("LangSmith tracing ENABLED (project=%s)", os.getenv("LANGCHAIN_PROJECT", "default"))
+    else:
+        logger.info("LangSmith tracing disabled (set LANGCHAIN_TRACING_V2=true and LANGSMITH_API_KEY to enable)")
