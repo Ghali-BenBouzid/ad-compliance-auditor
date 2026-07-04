@@ -23,6 +23,11 @@ dependencies = [
     "python-dotenv>=1.2.2",
     "pydantic>=2.13.2",
     "requests>=2.33.1",
+    # chromadb pulls this transitively with a loose >=1.2.0 bound, which can
+    # resolve to an old release whose generated protobuf code predates the
+    # protobuf runtime other deps require here (breaks "import chromadb").
+    # Pin to a version built against protobuf>=5, matching the resolved protobuf.
+    "opentelemetry-exporter-otlp-proto-grpc>=1.38",
 ]
 
 [project.optional-dependencies]
