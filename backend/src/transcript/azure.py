@@ -25,7 +25,7 @@ class VideoIndexerService:
         """
         Generates an ARM Access token
         """
-        
+
         try:
             token_object = self.credential.get_token("https://management.azure.com/.default")
             return token_object.token
@@ -51,14 +51,14 @@ class VideoIndexerService:
         if response.status_code != 200:
             raise Exception(f"Failed to get VI Account Token: {response.text}")
         return response.json().get("accessToken")
-    
+
     def download_youtube_video(self, url, output_path="temp_audit_video.mp4"):
         """
         Downloads a YouTube video to a local file.
         """
 
         logger.info(f"Downloading YouTube video: {url}")
-        
+
         ydl_opts = {
          'format': 'best',
          'outtmpl': output_path, # output template
@@ -75,10 +75,10 @@ class VideoIndexerService:
                 ydl.download([url])
             logger.info("Download complete.")
             return output_path
-        
+
         except Exception as e:
             raise Exception(f"YouTube Download Failed: {str(e)}")
-        
+
     def upload_video(self, video_path, video_name):
         """
         Uploads a LOCAL FILE to Azure Video Indexer.
@@ -88,24 +88,24 @@ class VideoIndexerService:
         vi_token = self.get_account_token(arm_token)
 
         api_url = f"https://api.videoindexer.ai/{self.location}/Accounts/{self.account_id}/Videos"
-        
+
         params = {
             "accessToken": vi_token,
             "name": video_name,
             "privacy": "Private",
             "indexingPreset": "Default",
         }
-        
+
         logger.info(f"Uploading file {video_path} to Azure...")
-        
+
         # Openning the file in binary mode and streaming it to Azure
         with open(video_path, 'rb') as video_file:
             files = {'file': video_file}
             response = requests.post(api_url, params=params, files=files)
-        
+
         if response.status_code != 200:
             raise Exception(f"Azure Upload Failed: {response.text}")
-            
+
         return response.json().get("id")
 
     def wait_for_processing(self, video_id):
@@ -117,12 +117,12 @@ class VideoIndexerService:
         while True:
             arm_token = self.get_access_token()
             vi_token = self.get_account_token(arm_token)
-            
+
             url = f"https://api.videoindexer.ai/{self.location}/Accounts/{self.account_id}/Videos/{video_id}/Index"
             params = {"accessToken": vi_token}
             response = requests.get(url, params=params)
             data = response.json()
-            
+
             state = data.get("state")
             if state == "Processed":
                 return data
@@ -130,7 +130,7 @@ class VideoIndexerService:
                 raise Exception("Video Indexing Failed in Azure.")
             elif state == "Quarantined":
                 raise Exception("Video Quarantined (Copyright/Content Policy Violation).")
-            
+
             logger.info(f"Status: {state}... waiting 30s")
             time.sleep(30)
 
@@ -143,12 +143,12 @@ class VideoIndexerService:
         for v in vi_json.get("videos", []):
             for insight in v.get("insights", {}).get("transcript", []):
                 transcript_lines.append(insight.get("text"))
-        
+
         ocr_lines = []
         for v in vi_json.get("videos", []):
             for insight in v.get("insights", {}).get("ocr", []):
                 ocr_lines.append(insight.get("text"))
-                
+
         return {
             "transcript": " ".join(transcript_lines),
             "ocr_text": ocr_lines,
@@ -157,3 +157,24 @@ class VideoIndexerService:
                 "platform": "youtube"
             }
         }
+
+
+import os as _os
+from backend.src.transcript.base import Insights
+
+
+class AzureTranscriptProvider:
+    """Cloud provider (opt-in). Worked example of adding a cloud backend to the seam."""
+
+    def __init__(self):
+        self._svc = VideoIndexerService()
+
+    def get_insights(self, video_url: str) -> Insights:
+        path = self._svc.download_youtube_video(video_url)
+        try:
+            azure_id = self._svc.upload_video(path, video_name="warden_audit")
+            raw = self._svc.wait_for_processing(azure_id)
+        finally:
+            if _os.path.exists(path):
+                _os.remove(path)
+        return self._svc.extract_data(raw)
