@@ -22,7 +22,9 @@ The project is being renamed from `azure-compliance-agent` to **Warden**.
 - **Architecture:** provider-agnostic with adapters. Local & free by default, cloud opt-in.
 - **Live demo:** cached demo mode on Streamlit Community Cloud (free), plus a bring-your-own-key path for live runs.
 - **Default LLM:** OpenAI `gpt-4o-mini`. **Default embeddings:** OpenAI `text-embedding-3-small`.
+- **Default transcript/OCR:** local `whisper + easyocr` (free, gives both transcript and on-screen-text OCR - full parity with Azure Video Indexer). Heavy (pulls in torch), accepted for local use.
 - **Observability:** keep LangSmith (env-gated, provider-agnostic). Kept deliberately as a portfolio selling point. Azure Monitor removed.
+- **Hosting nuance:** Whisper+easyOCR will not run on free Streamlit Cloud (~1GB RAM, no GPU). The deployed demo therefore sets `TRANSCRIPT_PROVIDER=youtube` (lightweight `youtube-transcript-api`) for its live path; the cached demo path needs no compute at all. This is itself a demonstration of the swappable seam.
 
 ## Architecture
 
@@ -41,8 +43,8 @@ What changes is that the three Azure-locked seams become swappable behind a thin
 |---|---|---|---|
 | LLM chat | `openai:gpt-4o-mini` | Gemini, Azure, any LangChain-supported | LangChain built-in `init_chat_model("provider:model")` - no custom factory |
 | Embeddings | `openai:text-embedding-3-small` | Azure, any | LangChain built-in `init_embeddings("provider:model")` |
-| Vector store | Chroma (local, persisted to disk) | Azure AI Search | small `get_vector_store()` factory keyed on `VECTOR_STORE` env |
-| Transcript / OCR | `youtube-transcript-api` (free, no download, instant) | Whisper (transcript); Azure Video Indexer (transcript + OCR) | `TranscriptProvider` interface keyed on `TRANSCRIPT_PROVIDER` env |
+| Vector store | Chroma (local, persisted to disk) | Azure AI Search; Pinecone/Vertex Vector Search | small `get_vector_store()` factory keyed on `VECTOR_STORE` env |
+| Transcript / OCR | `whisper + easyocr` (local, free, transcript + OCR) | `youtube-transcript-api` (light, no OCR); Azure Video Indexer; GCP Video Intelligence + Speech-to-Text | `TranscriptProvider` interface keyed on `TRANSCRIPT_PROVIDER` env |
 
 Two seams (LLM, embeddings) need no custom adapter - LangChain's `init_chat_model` / `init_embeddings` already instantiate any provider from a `provider:model` string.
 Two seams (vector store, transcript) get a small factory each, because construction differs by backend even though the runtime interface (LangChain `VectorStore`, and our `TranscriptProvider`) is uniform.
@@ -55,13 +57,22 @@ class TranscriptProvider(Protocol):
         """Returns {"transcript": str, "ocr_text": list[str], "video_metadata": dict}."""
 ```
 
-- **Local default (`youtube`):** `youtube-transcript-api`. Returns transcript + `video_metadata`; `ocr_text` is `[]`.
-  On-screen-text OCR is not available on this path. The auditor already tolerates empty `ocr_text`.
-  `ponytail:` OCR is Azure-VI-only for now; add `easyocr` over yt-dlp frames if free OCR is ever needed.
-- **`whisper` (optional):** downloads audio via yt-dlp (already a dependency), transcribes with Whisper. `ocr_text` is `[]`.
-- **`azure` (optional):** the existing `VideoIndexerService`, refactored to implement this interface. Full transcript + OCR.
+- **Local default (`local`):** downloads the video via yt-dlp (already a dependency), transcribes the audio with Whisper (`faster-whisper`, small model), and runs easyOCR over sampled frames for on-screen text. Returns transcript + `ocr_text` + `video_metadata`. Free, full parity with Azure VI. Heavy: pulls in torch and downloads models on first run.
+  `ponytail:` model size / frame-sampling rate are the tuning knobs; default to a small Whisper model and coarse frame sampling, raise if accuracy matters.
+- **`youtube` (light):** `youtube-transcript-api`. Returns transcript + `video_metadata`; `ocr_text` is `[]`. No download, no torch. This is the provider the hosted Streamlit demo uses for its live path. The auditor already tolerates empty `ocr_text`.
+- **`azure` (optional cloud):** the existing `VideoIndexerService`, refactored to implement this interface. Full transcript + OCR.
 
-The current `video_indexer.py` becomes the `azure` implementation; the `youtube` implementation is the new default.
+The current `video_indexer.py` becomes the `azure` implementation; the new `local` (whisper+easyocr) implementation is the default.
+
+### Adding a cloud provider (design intent)
+
+The seams are designed so a new cloud backend is a contained change:
+
+- **LLM / embeddings:** config only. Set `LLM_MODEL=azure_openai:...` or `google_vertexai:gemini-...` etc. No code - `init_chat_model` / `init_embeddings` resolve the provider from the string.
+- **Vector store:** add one branch to `get_vector_store()` constructing the cloud store (Azure AI Search, Pinecone, Vertex Vector Search). Downstream code only uses the uniform LangChain `VectorStore` interface, so nothing else changes.
+- **Transcript/OCR:** add one class implementing `TranscriptProvider.get_insights()` (e.g. GCP Video Intelligence + Speech-to-Text) and register it in the factory. Isolated from the rest of the pipeline.
+
+The retained Azure Video Indexer implementation serves as the worked example of adding a cloud provider. This is documented in the README as a selling point.
 
 ### Configuration
 
@@ -70,7 +81,7 @@ A single `config.py` (or a small settings object) reads environment variables an
 - `LLM_MODEL` (default `openai:gpt-4o-mini`)
 - `EMBEDDINGS_MODEL` (default `openai:text-embedding-3-small`)
 - `VECTOR_STORE` (default `chroma`; `azure` optional)
-- `TRANSCRIPT_PROVIDER` (default `youtube`; `whisper`, `azure` optional)
+- `TRANSCRIPT_PROVIDER` (default `local` = whisper+easyocr; `youtube` light, `azure` optional. Hosted demo overrides to `youtube`.)
 - Provider keys: `OPENAI_API_KEY`, and the Azure/Google keys only when those backends are selected.
 - LangSmith: `LANGCHAIN_TRACING_V2`, `LANGSMITH_API_KEY` (optional - tracing is off if unset).
 
@@ -102,8 +113,9 @@ Found while reading the current code; all real, all fixed as part of this work:
 ## Cleanup
 
 - Remove unused dependencies: `firecrawl-py`, `pandas`, `psycopg2-binary`, `redis`, `sqlalchemy`, `azure-storage-blob`, `azure-monitor-opentelemetry`, `opentelemetry-instrumentation-fastapi`.
-  Keep: `langchain`, `langgraph`, `langchain-openai`, `langsmith`, `chromadb`, `youtube-transcript-api`, `yt-dlp`, `fastapi`, `uvicorn`, `streamlit`, `pypdf`, `python-dotenv`, `pydantic`, `requests`.
-  Azure packages (`azure-identity`, `azure-search-documents`) move to an optional extra so the default install stays lean.
+  Keep: `langchain`, `langgraph`, `langchain-openai`, `langsmith`, `chromadb`, `yt-dlp`, `fastapi`, `uvicorn`, `streamlit`, `pypdf`, `python-dotenv`, `pydantic`, `requests`.
+  Add: `faster-whisper`, `easyocr` (default local transcript+OCR), `youtube-transcript-api` (light provider / demo host), `opencv-python-headless` (frame sampling for easyOCR).
+  Azure packages (`azure-identity`, `azure-search-documents`) move to an optional extra so the default install stays lean. The heavy local stack (`faster-whisper`, `easyocr`, `opencv-python-headless`) is a candidate for its own extra too, so the demo host can install a light subset; decide during planning.
 - Rename package `azure-compliance-agent` -> `warden` in `pyproject.toml`.
 - GitHub repo rename `ad-conpliance-auditor` -> `warden`: left to the user, or done on request (not automatic).
 
@@ -120,13 +132,13 @@ Found while reading the current code; all real, all fixed as part of this work:
 
 ## Out of scope
 
-- Free on-screen-text OCR (stays Azure-VI-only; noted with a ponytail comment).
 - Non-YouTube video sources.
 - Auth, multi-user, persistence beyond the local Chroma store.
 - Better compliance source documents (the user will revisit these separately).
 
 ## Testing
 
-- One runnable self-check per non-trivial new unit: the vector-store factory, the transcript factory, and the `youtube` TranscriptProvider (the last mocked/using a known video's transcript). Assert-based, no framework beyond what's present.
+- One runnable self-check per non-trivial new unit: the vector-store factory and the transcript factory (assert the right provider class is returned per env value). Assert-based, no framework beyond what's present.
 - The auditor JSON-parsing fix gets a small test asserting a `status: PASS` LLM response maps to `final_status == "PASS"` (guards the `final_status`/`status` bug from regressing).
-- Manual E2E: run the local default stack against the sample video end-to-end before generating `demo/sample_audit.json`.
+- The `youtube` provider gets a light test (mocked API response → correct `get_insights` shape). The heavy `local` provider is validated by the manual E2E rather than a unit test (torch/model download is too heavy for a self-check).
+- Manual E2E: run the local default stack (whisper+easyocr) against the sample video end-to-end before generating `demo/sample_audit.json`.
