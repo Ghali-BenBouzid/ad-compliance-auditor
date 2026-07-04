@@ -159,7 +159,6 @@ class VideoIndexerService:
         }
 
 
-import os as _os
 from backend.src.transcript.base import Insights
 
 
@@ -175,6 +174,6 @@ class AzureTranscriptProvider:
             azure_id = self._svc.upload_video(path, video_name="warden_audit")
             raw = self._svc.wait_for_processing(azure_id)
         finally:
-            if _os.path.exists(path):
-                _os.remove(path)
+            if os.path.exists(path):
+                os.remove(path)
         return self._svc.extract_data(raw)
