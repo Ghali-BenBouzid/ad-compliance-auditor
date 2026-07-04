@@ -1,17 +1,30 @@
+import os
+
 from backend.src.config import Settings
+
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
 
 def get_llm(settings: Settings | None = None, **kwargs):
     from langchain.chat_models import init_chat_model
     settings = settings or Settings.from_env()
     kwargs.setdefault("temperature", 0.0)
-    return init_chat_model(settings.llm_model, **kwargs)
+    model = settings.llm_model
+    if model.startswith("openrouter:"):
+        kwargs.setdefault("base_url", OPENROUTER_BASE_URL)
+        kwargs.setdefault("api_key", os.getenv("OPENROUTER_API_KEY"))
+        return init_chat_model(model.split(":", 1)[1], model_provider="openai", **kwargs)
+    return init_chat_model(model, **kwargs)
 
 
 def get_embeddings(settings: Settings | None = None):
-    from langchain.embeddings import init_embeddings
     settings = settings or Settings.from_env()
-    return init_embeddings(settings.embeddings_model)
+    model = settings.embeddings_model
+    if model.startswith("huggingface:"):
+        from langchain_huggingface import HuggingFaceEmbeddings
+        return HuggingFaceEmbeddings(model_name=model.split(":", 1)[1])
+    from langchain.embeddings import init_embeddings
+    return init_embeddings(model)
 
 
 def get_vector_store(embeddings=None, settings: Settings | None = None):
