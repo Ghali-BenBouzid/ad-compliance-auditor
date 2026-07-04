@@ -8,9 +8,7 @@ load_dotenv(override=True)
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-# azure components
-from langchain_openai import AzureOpenAIEmbeddings
-from langchain_community.vectorstores import AzureSearch
+from backend.src.providers import get_embeddings, get_vector_store
 
 # setup logging
 logging.basicConfig(
@@ -23,68 +21,22 @@ logger = logging.getLogger("indexer")
 def index_docs():
     """
     This function performs an ETL procedure:
-    it reads PDFs from backend/data, chunks them, and uploads vectors to Azure AI Search.
+    it reads PDFs from backend/data, chunks them, and uploads vectors to the configured vector store.
     """
 
     # define the path of the pdf files
     current_dir = os.path.dirname(os.path.abspath(__file__))
     data_folder = os.path.join(current_dir, "../../backend/data")
 
-    # environment variables check
-    logger.info("="*50)
-    logger.info("Environment Configuration Check: ")
-    logger.info(f"AZURE_OPENAI_ENDPOINT: {os.getenv("AZURE_OPENAI_ENDPOINT")}")
-    logger.info(f"AZURE_OPENAI_API_VERSION: {os.getenv("AZURE_OPENAI_API_VERSION")}")
-    logger.info(f"AZURE_OPENAI_EMBEDDING_DEPLOYMENT: {os.getenv("AZURE_OPENAI_EMBEDDING_DEPLOYMENT")}")
-    logger.info(f"AZURE_SEARCH_ENDPOINT: {os.getenv("AZURE_SEARCH_ENDPOINT")}")
-    logger.info(f"AZURE_SEARCH_INDEX_NAME: {os.getenv("AZURE_SEARCH_INDEX_NAME")}")
-    logger.info("="*50)
-
-    # validating the required variables
-    required_vars = [
-        "AZURE_OPENAI_ENDPOINT",
-        "AZURE_OPENAI_API_KEY",
-        "AZURE_SEARCH_ENDPOINT",
-        "AZURE_SEARCH_API_KEY",
-        "AZURE_SEARCH_INDEX_NAME"
-    ]
-
-    missing_vars = [var for var in required_vars if not os.getenv(var)]
-    if missing_vars:
-        logger.warning(f"Missing require variables : {missing_vars}")
-        logger.warning("Please check your .env file and make sure all the variables are set")
-        return
-    
-    # initializing the embedding model to use for the vector store
     try:
-        logger.info("Initializing Azure OpenAI Embeddings ....")
-        embeddings = AzureOpenAIEmbeddings(
-            model=os.getenv("AZURE_OPENAI_EMBEDDING_DEPLOYMENT"),
-            azure_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT"),
-            api_key=os.getenv("AZURE_OPENAI_API_KEY"),
-            api_version=os.getenv("AZURE_OPENAI_API_VERSION"),
-        )
-        logger.info("Embeddings Successfully Initialized !")
+        logger.info("Initializing embeddings and vector store ...")
+        embeddings = get_embeddings()
+        vector_store = get_vector_store(embeddings=embeddings)
+        logger.info("Vector store ready.")
     except Exception as e:
-        logger.error(f"Failed to initialize embeddings : {e}")
-        logger.error("Please verify your Azure OpenAI deployment, API key and endpoint.")
+        logger.error("Failed to initialize embeddings/vector store: %s", e)
         return
-    
-    # initializing Azure Search vector store
-    try:
-        logger.info("Initializing Azure Search Vector Store ....")
-        vectore_store = AzureSearch(
-            azure_search_endpoint=os.getenv("AZURE_SEARCH_ENDPOINT"),
-            azure_search_key=os.getenv("AZURE_SEARCH_API_KEY"),
-            index_name=os.getenv("AZURE_SEARCH_INDEX_NAME"),
-            embedding_function=embeddings.embed_query
-        )
-        logger.info("Vector Store Successfully Initialized !")
-    except Exception as e:
-        logger.error(f"Failed to initialize Azure Search Vector Store : {e}")
-        logger.error("Please verify your Azure Search API key, endpoint and index name.")
-        return
-    
+
     # finding all PDFs in the data folder
     pdf_files = glob.glob(os.path.join(data_folder, "*.pdf"))
     if not pdf_files:
@@ -116,19 +68,19 @@ def index_docs():
         except Exception as e:
             logger.error(f"Failed to process {os.path.basename(pdf_path)} : {e}")
 
-    # Uploading to Azure Search Index (the knowledge base)
+    # Uploading to the vector store (the knowledge base)
     if all_splits:
-        logger.info(f"Uploading {len(all_splits)} chunks to Azure Search Index {os.getenv("AZURE_SEARCH_INDEX_NAME")}")
+        logger.info(f"Uploading {len(all_splits)} chunks to the vector store")
         try:
-            vectore_store.add_documents(documents=all_splits)
+            vector_store.add_documents(documents=all_splits)
             logger.info("="*50)
             logger.info("Indexing Complete ! Knowledge Base ready.")
             logger.info(f"Total chunks indexed : {len(all_splits)}")
             logger.info("="*50)
-        
+
         except Exception as e:
-            logger.error(f"Failed to upload documents to Azure Search : {e}")
-            logger.error("Please check the Azure Search configuration and try again")
+            logger.error(f"Failed to upload documents to the vector store : {e}")
+            logger.error("Please check the vector store configuration and try again")
     else:
         logger.warning("No documents were processed.")
 
