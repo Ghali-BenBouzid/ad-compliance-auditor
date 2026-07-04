@@ -38,14 +38,19 @@ Switching vector store or transcript source means adding one small class, not re
 
 | Seam | Default (free/local) | Optional | How to switch |
 |---|---|---|---|
-| LLM chat | `openai:gpt-4o-mini` | Gemini, Azure, any LangChain provider | env `LLM_MODEL=provider:model` (no code) |
-| Embeddings | `openai:text-embedding-3-small` | Azure, any | env `EMBEDDINGS_MODEL` (no code) |
+| LLM chat | `openai:gpt-4o-mini` | Gemini, Azure, OpenRouter, any LangChain provider | env `LLM_MODEL=provider:model` (no code) |
+| Embeddings | `openai:text-embedding-3-small` | Azure, local/free HuggingFace, any | env `EMBEDDINGS_MODEL` (no code) |
 | Vector store | Chroma (local, persisted to `.chroma`) | Azure AI Search | env `VECTOR_STORE=chroma\|azure` |
 | Transcript/OCR | `local` = faster-whisper + easyOCR (transcript + OCR) | `youtube` (light, no OCR); `azure` (Azure Video Indexer) | env `TRANSCRIPT_PROVIDER=local\|youtube\|azure` |
+
+OpenRouter is supported as an LLM chat provider: set `LLM_MODEL=openrouter:<model>` (for example `openrouter:openai/gpt-4o-mini`) and `OPENROUTER_API_KEY`.
+OpenRouter is chat-only and has no embeddings endpoint, so embeddings still need a separate provider.
+For embeddings without any API key, set `EMBEDDINGS_MODEL=huggingface:<model>` (for example `huggingface:sentence-transformers/all-MiniLM-L6-v2`) to run a local sentence-transformers model on-device.
 
 ## Adding a cloud provider
 
 - **LLM or embeddings**: change the env string (`LLM_MODEL` / `EMBEDDINGS_MODEL`). LangChain's `init_chat_model` / `init_embeddings` resolve the provider, no code change.
+  OpenRouter chat and local HuggingFace embeddings are handled by two small routing branches in `get_llm()` / `get_embeddings()` in `backend/src/providers.py`, since OpenRouter needs a custom base URL and HuggingFace embeddings bypass LangChain's provider registry.
 - **Vector store**: add one branch to `get_vector_store()` in `backend/src/providers.py`.
 - **Transcript/OCR**: implement `TranscriptProvider.get_insights()` in a new class and register it in `backend/src/transcript/__init__.py`.
   The retained Azure Video Indexer implementation (`backend/src/transcript/azure.py`) is the worked example to copy from.
