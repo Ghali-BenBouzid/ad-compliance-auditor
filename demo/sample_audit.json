@@ -1,0 +1,18 @@
+{
+  "video_url": "https://www.youtube.com/watch?v=keOaQm6RpBg",
+  "video_id": "vid_sample01",
+  "final_status": "FAIL",
+  "final_report": "The ad makes an unqualified performance claim and omits the required paid-partnership disclosure.",
+  "compliance_results": [
+    {
+      "category": "Disclosure",
+      "severity": "CRITICAL",
+      "description": "No clear paid-partnership disclosure is present in the transcript or on-screen text."
+    },
+    {
+      "category": "Claim Validation",
+      "severity": "WARNING",
+      "description": "Unsubstantiated performance claim without supporting evidence."
+    }
+  ]
+}
